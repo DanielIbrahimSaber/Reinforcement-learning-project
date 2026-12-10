@@ -89,7 +89,11 @@ def plot_comparison(run_dirs, out: Path, episodes=200):
     policies = []
     for d in run_dirs:
         d = Path(d)
-        ckpt = d / "ppo.pt" if (d / "ppo.pt").exists() else d / "dqn.pt"
+        ckpt = next(
+            (d / name for name in ("ppo.pt", "dqn_best.pt", "dqn.pt") if (d / name).exists()), None
+        )
+        if ckpt is None:
+            raise FileNotFoundError(f"no checkpoint in {d}")
         env, ag, name = load(ckpt)
         policies.append(AgentPolicy(env, ag, name=name))
 

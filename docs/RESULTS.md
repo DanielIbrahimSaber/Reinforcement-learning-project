@@ -8,18 +8,27 @@ per-episode differences are paired.
 
 ## Headline
 
-| | Return | Fill rate | Stockout days |
+| | Return (200 eps) | Fill rate | Stockout days |
 |---|---:|---:|---:|
-| **DQN (v3)** | **1636.2** | 99.8% | 0.6% |
+| **DQN (v3, 3 seeds)** | **1639.0 ± 2.4** | 99.8% | ~0.9% |
 | ReorderPoint (s,Q) — the notebook baseline | 1624.3 | 99.9% | 0.3% |
 | Weekday-aware (s,S) — strongest hand-built policy | 1636.4 | 99.6% | 1.4% |
 | Random | 1212.6 | 99.9% | 0.2% |
 | NoOrder | −1021.4 | 3.5% | 97.1% |
 
-- vs `(s,Q)`: **+11.9** per episode, 95% CI [+10.8, +13.0] → significant.
-- vs weekday-aware `(s,S)`: −0.2, 95% CI [−1.8, +1.4] → **no difference**.
-- The agent matches a policy that was hand-built with knowledge of the demand
-  pattern and tuned on a grid, while using only the raw state.
+Three seeds, same 200 evaluation seeds:
+
+| Seed | Return | vs (s,Q) | vs Weekday(s,S) |
+|---|---:|---|---|
+| 0 | 1636.2 | +11.9 [+10.8, +13.0] | −0.2 [−1.8, +1.4] |
+| 1 | 1640.3 | +16.0 [+14.7, +17.3] | +3.8 [+2.1, +5.5] |
+| 2 | 1640.4 | +16.1 [+14.9, +17.2] | +3.9 [+2.2, +5.7] |
+| **mean** | **1639.0 ± 2.4** | | |
+
+- Every seed beats `(s,Q)` significantly (+1.0% on average).
+- 2 of 3 seeds also beat the weekday-aware `(s,S)`, the third ties.
+- The agent reaches this while using only the raw state, whereas the baselines
+  were tuned on a 70-point grid with knowledge of the demand pattern.
 
 Full table and every pairwise CI: [`docs/comparison.md`](comparison.md).
 
@@ -88,16 +97,23 @@ Learning curve: [`figures/learning_curve.png`](../figures/learning_curve.png).
 
 ## Open
 
-1. **Multi-seed** — seeds 1 and 2 are running; single-seed results are not
-   evidence of robustness yet.
+1. **50-item catalogue** — training now; see below.
 2. **PPO** — never finished a full run. The first attempt collapsed to "never
    order" (greedy return −1016) because of a GAE episode-boundary bug, fixed but
    unverified.
-3. **50-item catalogue** — untested. This is where RL could actually matter:
-   tuning `(s,Q)` per item by hand does not scale, while the factored network
-   shares one trunk across items.
-4. **Real demand data** — `PRODUCTS` are placeholders from the notebook; they
+3. **Real demand data** — `PRODUCTS` are placeholders from the notebook; they
    still need the mentor's sales ranges.
+
+## Why the 50-item case matters
+
+The 50 items are fully independent: each has its own capacity, lead time and
+demand, and the reward is a sum over items. So `Q(s,a) = Σ_i Q_i(s_i,a_i)` is
+**exact** here, and one shared trunk learns 50 policies at once.
+
+For the classical side, `(s,Q)` has to be tuned per item — with 50 items that is
+50 grid searches, and the notebook's heuristic just applies the same rule to
+every item. That is the regime where RL should actually pay off, rather than the
+1-item case where a hand-tuned rule already sits near the optimum.
 
 ## Reproduce
 
