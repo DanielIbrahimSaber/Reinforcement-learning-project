@@ -1,0 +1,11 @@
+# core
+gymnasium>=1.0
+numpy>=1.24
+matplotlib>=3.7
+
+# RL training (installed separately if you only need the env)
+# torch>=2.0
+
+# dashboard (Khaled)
+# streamlit>=1.30
+# pandas>=2.0
