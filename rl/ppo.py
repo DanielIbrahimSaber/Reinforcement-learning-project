@@ -170,6 +170,21 @@ class PPOAgent:
         return {k: v / n_updates for k, v in stats.items()}
 
 
+class StochasticPolicy:
+    """PPO's own (sampled) policy, for comparison against the greedy mode."""
+
+    name = "PPO (sampled)"
+
+    def __init__(self, env, agent):
+        self.agent = agent
+
+    def reset(self):
+        pass
+
+    def act(self, obs, info):
+        return self.agent.sample(obs)[0]
+
+
 def train_ppo(
     cfg: PPOConfig,
     log: Callable[[str], None] = print,
@@ -188,6 +203,19 @@ def train_ppo(
     roll = _Rollout(cfg.n_steps, agent.obs_dim, env.n)
     rng = np.random.default_rng(cfg.seed)
 
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+    def payload(state):
+        return {
+            "model": state,
+            "config": asdict(cfg),
+            "reward_scale": scale,
+            "env": {"n_items": env.n, "max_lead": env.max_lead,
+                    "n_levels": env.n_levels, "names": env.names},
+        }
+
+    best_greedy, best_state = float("-inf"), None
     obs, _ = env.reset(seed=cfg.seed)
     ep_return = 0.0
     total_steps = 0
@@ -212,12 +240,23 @@ def train_ppo(
                 obs, _ = env.reset(seed=int(rng.integers(1_000_000_000)))
                 ep_return = 0.0
                 if total_steps >= next_eval:
-                    metrics = run_policy(
+                    greedy = run_policy(
                         eval_env, AgentPolicy(eval_env, agent), cfg.eval_episodes, seed=cfg.seed + 10_000
                     )
-                    ev_ret, ev_fill = float(metrics["ret"].mean()), float(metrics["fill"].mean())
-                    history.append({"step": total_steps, "eval_return": ev_ret, "eval_fill": ev_fill})
-                    log(f"step {total_steps:7d}/{cfg.total_steps} | eval return {ev_ret:9.1f} | "
+                    sampled = run_policy(
+                        eval_env, StochasticPolicy(eval_env, agent), cfg.eval_episodes, seed=cfg.seed + 10_000
+                    )
+                    ev_ret, ev_fill = float(greedy["ret"].mean()), float(greedy["fill"].mean())
+                    st_ret = float(sampled["ret"].mean())
+                    history.append({"step": total_steps, "eval_return": ev_ret,
+                                    "eval_return_sampled": st_ret, "eval_fill": ev_fill})
+                    if ev_ret > best_greedy:
+                        best_greedy = ev_ret
+                        best_state = {k: v.detach().clone() for k, v in agent.net.state_dict().items()}
+                        if out_dir is not None:
+                            torch.save(payload(best_state), out_dir / "ppo_best.pt")
+                    log(f"step {total_steps:7d}/{cfg.total_steps} | greedy {ev_ret:9.1f} "
+                        f"(best {best_greedy:9.1f}) | sampled {st_ret:9.1f} | "
                         f"fill {ev_fill:.1%} | {time.time() - t0:.0f}s")
                     next_eval += cfg.eval_every
 
@@ -227,17 +266,10 @@ def train_ppo(
             f"vloss {stats['value_loss']:.2f} | ent {stats['entropy']:.3f} | kl {stats['kl']:+.4f}")
 
     if out_dir is not None:
-        out_dir.mkdir(parents=True, exist_ok=True)
-        torch.save(
-            {
-                "model": agent.net.state_dict(),
-                "config": asdict(cfg),
-                "reward_scale": scale,
-                "env": {"n_items": env.n, "max_lead": env.max_lead,
-                        "n_levels": env.n_levels, "names": env.names},
-            },
-            out_dir / "ppo.pt",
-        )
-        log(f"saved -> {out_dir}")
+        torch.save(payload(agent.net.state_dict()), out_dir / "ppo.pt")
+        if best_state is not None:
+            torch.save(payload(best_state), out_dir / "ppo_best.pt")
+            agent.net.load_state_dict(best_state)  # return / report the best checkpoint
+        log(f"saved -> {out_dir} (best greedy eval {best_greedy:.1f})")
 
     return {"agent": agent, "history": history, "reward_scale": scale, "env": env}
