@@ -10,16 +10,24 @@ each product to order every day, orders arrive after a lead time, demand is rand
 envs/                  environment + baselines (extracted from environment.ipynb)
   shop_env.py          ShopInventoryEnv, Item, random_items
   baselines.py         Random / NoOrder / FixedOrder / (s,Q) / (s,S)
+  extra_baselines.py   weekday-aware (s,Q) and (s,S) strong references
   evaluate.py          run_policy + evaluate harness
 rl/
   config.py            DQNConfig + product presets (PRODUCTS)
-  nets.py              FactoredQNet (per-item heads, shared trunk)
-  dqn.py               ReplayBuffer, DQNAgent, train()
+  nets.py              FactoredQNet (per-item heads, shared trunk), ActorCritic
+  dqn.py               ReplayBuffer/NStepBuffer, DQNAgent, train()
+  ppo.py               PPOAgent, train_ppo()
+  io_utils.py          CSV writes that survive OneDrive file locks
 scripts/
   smoke_test.py        env validity check + baseline leaderboard
+  tune_baselines.py    grid-search the classical policies
   train_dqn.py         train an agent
-  compare.py           DQN vs classical baselines on identical seeds
+  train_ppo.py         train the PPO comparison arm
+  compare.py           agent vs classical baselines on identical seeds
+  multiseed.py         several seeds, for error bars
+  plot.py              learning curve + policy leaderboard figures
 environment.ipynb      original notebook from the environment owner
+docs/RESULTS.md        measured numbers and what is still open
 ```
 
 ## Setup

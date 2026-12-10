@@ -16,7 +16,15 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from envs import ShopInventoryEnv, default_policies, evaluate
+from envs.extra_baselines import WeekdayOrderUpToPolicy, WeekdayReorderPointPolicy
 from rl import PRODUCTS, AgentPolicy, DQNAgent, DQNConfig, PPOAgent, PPOConfig
+
+# tuned in scripts/tune_baselines.py (the notebook defaults already were the grid
+# optimum for the plain policies; these are the weekday-aware strong references)
+STRONG_BASELINES = [
+    (WeekdayReorderPointPolicy, dict(safety_days=1.0, order_days=7.0)),
+    (WeekdayOrderUpToPolicy, dict(safety_days=1.0, order_days=6.0)),
+]
 
 
 def parse_args():
@@ -67,6 +75,8 @@ def main():
     print(f"loaded {args.ckpt} as {agent_name}: {env.n} item(s) {env.names}, horizon {env.horizon}\n")
 
     policies = [] if args.no_baselines else default_policies(env)
+    if not args.no_baselines:
+        policies += [cls(env, **kw) for cls, kw in STRONG_BASELINES]
     policies.append(AgentPolicy(env, agent, name=agent_name))
     results = evaluate(env, policies, episodes=args.episodes, seed=args.seed)
 

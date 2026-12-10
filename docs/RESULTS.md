@@ -2,60 +2,111 @@
 
 Environment: `ShopInventoryEnv`, single product `bread`
 (`mean_demand=20`, `capacity=250`, `lead_time=2`, `price=2.5`, `unit_cost=1.5`),
-90-day episodes, 15 order levels (step 10 units).
+90-day episodes, 15 order levels (step = 10 units).
+All numbers below are 200 episodes with identical seeds for every policy, so the
+per-episode differences are paired.
 
-## Baseline leaderboard
+## Headline
 
-200 episodes, identical seeds for every policy:
+| | Return | Fill rate | Stockout days |
+|---|---:|---:|---:|
+| **DQN (v3)** | **1636.2** | 99.8% | 0.6% |
+| ReorderPoint (s,Q) — the notebook baseline | 1624.3 | 99.9% | 0.3% |
+| Weekday-aware (s,S) — strongest hand-built policy | 1636.4 | 99.6% | 1.4% |
+| Random | 1212.6 | 99.9% | 0.2% |
+| NoOrder | −1021.4 | 3.5% | 97.1% |
+
+- vs `(s,Q)`: **+11.9** per episode, 95% CI [+10.8, +13.0] → significant.
+- vs weekday-aware `(s,S)`: −0.2, 95% CI [−1.8, +1.4] → **no difference**.
+- The agent matches a policy that was hand-built with knowledge of the demand
+  pattern and tuned on a grid, while using only the raw state.
+
+Full table and every pairwise CI: [`docs/comparison.md`](comparison.md).
+
+## Baselines
 
 | Policy | Return | Fill rate | Avg stock | Orders/ep | Stockout days |
 |---|---:|---:|---:|---:|---:|
-| ReorderPoint (s,Q) | **1624.3** | 99.9% | 90 | 18.4 | 0.3% |
+| Weekday(s,S) | 1636.4 | 99.6% | 88 | 13.7 | 1.4% |
+| Weekday(s,Q) | 1634.5 | 99.5% | 89 | 13.6 | 1.6% |
+| ReorderPoint (s,Q) | 1624.3 | 99.9% | 90 | 18.4 | 0.3% |
 | OrderUpTo (s,S) | 1624.1 | 99.9% | 96 | 16.7 | 0.3% |
 | FixedOrder (7d) | 1604.4 | 99.4% | 109 | 13.0 | 1.5% |
 | FixedOrder (3d) | 1581.3 | 99.2% | 72 | 30.0 | 2.2% |
 | Random | 1212.6 | 99.9% | 203 | 83.8 | 0.2% |
 | NoOrder | −1021.4 | 3.5% | 1 | 0.0 | 97.1% |
 
-## DQN
+### Are the baselines tuned?
 
-| Run | Config | Return | Gap vs (s,Q) |
-|---|---|---:|---:|
-| v1 (`runs/dqn_bread_seed0`) | 1500 ep, lr 1e-3, 1-step, vanilla TD | **1606.9** | −17.4 (−1.1%) |
-| v2 (`runs/dqn_v2_bread_seed0`) | 2500 ep, lr 5e-4, n-step 3, Double DQN | 1465.3 | −159.0 (−9.8%) |
+`scripts/tune_baselines.py` grid-searches `safety_days ∈ {0..6}` ×
+`order_days ∈ {1..12}` (70 configurations, 60 episodes each, seed 777):
 
-v2 regressed because it learned to place **60 small orders/episode** instead of
-~18 larger ones; at $4 fixed cost per order that alone costs ~$240 per episode.
-This is the next thing to fix (see below).
+```
+ReorderPointPolicy  best: safety_days=2 order_days=5  return=1620.2
+OrderUpToPolicy     best: safety_days=2 order_days=5  return=1621.6
+```
+
+**The notebook defaults are already the grid optimum**, so the baseline is not a
+straw man.
+
+### How much is seasonality worth?
+
+The weekday-aware policies (`envs/extra_baselines.py`) use the same `(s,Q)` /
+`(s,S)` rule but scale the reorder point by the demand expected over the lead
+time. Tuned, they reach 1634–1636, i.e. **+0.75% over the flat-demand policy**.
+That is the whole size of the seasonality prize, and it is what the DQN ends up
+capturing on its own.
+
+## DQN runs
+
+| Run | Config | Return | Note |
+|---|---|---:|---|
+| v1 | 1500 ep, lr 1e-3, 1-step | 1606.9 | under-stocked; truncation treated as terminal |
+| v2 | 2500 ep, lr 5e-4, n-step 3, Double | 1465.3 | n-step made small frequent orders attractive (60 orders/ep) |
+| **v3** | 4000 ep, lr 1e-3 → 1e-4 cosine, 1-step, Double, best-checkpoint | **1636.2** | 16.3 orders/ep, 0.6% stockout days |
+
+Three fixes moved v1 → v3:
+
+1. **Truncation bootstrapping** — the 90-day cut-off was treated as a terminal
+   state, so the agent stopped restocking near the end of every episode.
+2. **Best-checkpoint selection** — the final weights were not the best ones
+   (v2's last checkpoint scored 1465 while its best scored 1615).
+3. **LR decay + lower ε floor** — action-value gaps are tiny here (Q ≈ 274 for
+   both "order" and "don't order" at mid stock), so a constant 1e-3 lr never
+   settled.
+
+Learning curve: [`figures/learning_curve.png`](../figures/learning_curve.png).
 
 ## What is implemented
 
-- Factored Q-network: `Q(s,a) = Σ_i Q_i(s_i,a_i)`, exact for the greedy action,
+- Factored Q-network `Q(s,a) = Σ_i Q_i(s_i,a_i)`, exact for the greedy action,
   output `n × 15` instead of `15^n` — verified by brute force over 15³ actions.
-- Double DQN, n-step returns, reward scaling, target network.
-- Truncation bootstrapping (the time limit is not a terminal state).
-- PPO with per-item categorical heads, GAE, clipping, entropy bonus.
-- Full test suite: `tests/test_env.py` (7) and `tests/test_learning.py` (6).
+- Double DQN, n-step returns, reward scaling, target network, cosine lr decay,
+  best-checkpoint selection.
+- PPO with per-item categorical heads, GAE (with time-limit bootstrap), clipping.
+- Tests: `tests/test_env.py` (7) and `tests/test_learning.py` (6).
 
-## Known issues / TODO
+## Open
 
-1. **Order frequency.** The agent over-orders in small quantities. Options:
-   coarser `order_step`, larger `fixed_order_cost`, or penalise ordering in the
-   observation; easiest is to reduce `n_levels` to ~8 so the smallest order is
-   bigger.
-2. **PPO** did not finish. The first attempt collapsed to "never order"
-   (greedy return −1016) because of a GAE episode-boundary bug, now fixed but
-   unverified. Needs a full 300k-step run.
-3. **Multi-seed** error bars are not done yet
-   (`scripts/multiseed.py` is ready, needs a long run).
-4. **Weekday seasonality** is the theoretical edge over (s,Q) — the baseline
-   ignores day-of-week while the state includes it. Not exploited yet.
-5. The 50-item catalogue is untested (only the single product).
+1. **Multi-seed** — seeds 1 and 2 are running; single-seed results are not
+   evidence of robustness yet.
+2. **PPO** — never finished a full run. The first attempt collapsed to "never
+   order" (greedy return −1016) because of a GAE episode-boundary bug, fixed but
+   unverified.
+3. **50-item catalogue** — untested. This is where RL could actually matter:
+   tuning `(s,Q)` per item by hand does not scale, while the factored network
+   shares one trunk across items.
+4. **Real demand data** — `PRODUCTS` are placeholders from the notebook; they
+   still need the mentor's sales ranges.
 
 ## Reproduce
 
 ```powershell
 python scripts/smoke_test.py
-python scripts/train_dqn.py --item bread --episodes 1500 --lr 1e-3 --n-step 1
-python scripts/compare.py --ckpt runs/dqn_bread_seed0/dqn.pt --episodes 200
+python scripts/tune_baselines.py --episodes 60
+python scripts/train_dqn.py --item bread --episodes 4000 --lr 1e-3 --n-step 1 `
+    --batch-size 128 --eps-end 0.02 --eps-decay-frac 0.4 `
+    --eval-every 250 --eval-episodes 50 --out runs/dqn_v3_bread_seed0
+python scripts/report_table.py --ckpt runs/dqn_v3_bread_seed0/dqn_best.pt --episodes 200
+python scripts/plot.py --run runs/dqn_v3_bread_seed0 --out figures
 ```

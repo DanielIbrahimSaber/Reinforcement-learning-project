@@ -235,6 +235,12 @@ def train(
     buf = NStepBuffer(replay, cfg.n_step, cfg.gamma)
     rng = np.random.default_rng(cfg.seed)
 
+    total_train_steps = max(1, cfg.total_episodes * cfg.horizon)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        agent.opt, T_max=total_train_steps, eta_min=cfg.lr * cfg.lr_final_frac
+    )
+    best_eval, best_state = float("-inf"), None
+
     history: Dict[str, list] = {k: [] for k in ("episode", "return", "eps", "loss", "eval_return", "eval_fill")}
     obs, _ = env.reset(seed=cfg.seed)
     ep_return = 0.0
@@ -254,6 +260,7 @@ def train(
         loss = None
         if buf.size >= cfg.warmup_steps:
             loss = agent.update(buf.sample(cfg.batch_size, rng))
+            scheduler.step()
 
         if done:
             last_return = ep_return
@@ -270,19 +277,23 @@ def train(
                 ev_ret, ev_fill = float(metrics["ret"].mean()), float(metrics["fill"].mean())
                 history["eval_return"].append((ep_idx, ev_ret))
                 history["eval_fill"].append((ep_idx, ev_fill))
+                if ev_ret > best_eval:
+                    best_eval = ev_ret
+                    best_state = {k: v.detach().clone() for k, v in agent.q.state_dict().items()}
+                lr_now = agent.opt.param_groups[0]["lr"]
                 log(
-                    f"ep {ep_idx:5d}/{cfg.total_episodes} | eps {eps:.2f} | "
+                    f"ep {ep_idx:5d}/{cfg.total_episodes} | eps {eps:.2f} | lr {lr_now:.1e} | "
                     f"return(last) {last_return:9.1f} | loss {history['loss'][-1]:.4f} | "
-                    f"eval return {ev_ret:9.1f} | fill {ev_fill:.1%} | "
+                    f"eval return {ev_ret:9.1f} | best {best_eval:9.1f} | fill {ev_fill:.1%} | "
                     f"{time.time() - t0:.0f}s"
                 )
 
     if out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)
-        # model first: OneDrive occasionally locks CSVs, and the weights matter more
-        torch.save(
-            {
-                "model": agent.q.state_dict(),
+
+        def payload(state):
+            return {
+                "model": state,
                 "config": asdict(cfg),
                 "reward_scale": scale,
                 "env": {
@@ -291,14 +302,18 @@ def train(
                     "n_levels": env.n_levels,
                     "names": env.names,
                 },
-            },
-            out_dir / "dqn.pt",
-        )
+            }
+
+        # model first: OneDrive occasionally locks CSVs, and the weights matter more
+        torch.save(payload(agent.q.state_dict()), out_dir / "dqn.pt")
+        if best_state is not None:
+            torch.save(payload(best_state), out_dir / "dqn_best.pt")
+            agent.q.load_state_dict(best_state)  # report / return the best checkpoint
         write_csv(out_dir / "history.csv", ["episode", "return", "eps", "loss"],
                   zip(history["episode"], history["return"], history["eps"], history["loss"]))
         write_csv(out_dir / "eval_history.csv", ["episode", "eval_return", "eval_fill"],
                   ((ep, r, fl) for (ep, r), (_, fl) in
                    zip(history["eval_return"], history["eval_fill"])))
-        log(f"saved -> {out_dir}")
+        log(f"saved -> {out_dir} (best eval return {best_eval:.1f})")
 
     return {"agent": agent, "history": history, "reward_scale": scale, "env": env}

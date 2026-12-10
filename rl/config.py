@@ -45,6 +45,7 @@ class DQNConfig:
     eps_start: float = 1.0
     eps_end: float = 0.05
     eps_decay_frac: float = 0.6  # fraction of total episodes spent decaying
+    lr_final_frac: float = 0.1  # cosine decay floor, as a fraction of `lr`
 
     # --- bookkeeping -------------------------------------------------------
     eval_every: int = 50

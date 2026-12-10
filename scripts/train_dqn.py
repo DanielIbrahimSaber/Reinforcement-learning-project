@@ -30,6 +30,8 @@ def parse_args():
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--n-step", type=int, default=3)
     p.add_argument("--no-double", action="store_true")
+    p.add_argument("--eps-end", type=float, default=0.05)
+    p.add_argument("--eps-decay-frac", type=float, default=0.6)
     p.add_argument("--eval-every", type=int, default=50)
     p.add_argument("--eval-episodes", type=int, default=20)
     p.add_argument("--out", default=None, help="output directory (default runs/dqn_<item>_seed<seed>)")
@@ -52,6 +54,8 @@ def main():
         batch_size=args.batch_size,
         n_step=args.n_step,
         double=not args.no_double,
+        eps_end=args.eps_end,
+        eps_decay_frac=args.eps_decay_frac,
         eval_every=args.eval_every,
         eval_episodes=args.eval_episodes,
     )
