@@ -97,10 +97,12 @@ Learning curve: [`figures/learning_curve.png`](../figures/learning_curve.png).
 
 ## Open
 
-1. **50-item catalogue** — training now; see below.
-2. **PPO** — never finished a full run. The first attempt collapsed to "never
+1. **PPO** — never finished a full run. The first attempt collapsed to "never
    order" (greedy return −1016) because of a GAE episode-boundary bug, fixed but
-   unverified.
+   unverified. This is the one item from the proposal still missing.
+2. **Order frequency** — on 50 items the agent places 1562 small orders per
+   episode against the baseline's 927. Coarser `order_step` or a stronger fixed
+   order cost in the reward would target this directly.
 3. **Real demand data** — `PRODUCTS` are placeholders from the notebook; they
    still need the mentor's sales ranges.
 
@@ -117,19 +119,41 @@ every item. That is the regime where RL should actually pay off, rather than the
 
 50 random items (`item_seed=0`), 100 episodes, seed 42:
 
-| Policy | Return | Fill rate | Avg stock | Orders/ep | Stockout days |
+| Policy | Return (100 eps, seed 42) | Fill rate | Avg stock | Orders/ep | Stockout days |
 |---|---:|---:|---:|---:|---:|
 | ReorderPoint (s,Q) | **189,109** | 99.3% | 2134 | 927 | 29.6% |
 | OrderUpTo (s,S) | 188,621 | 99.4% | 2247 | 835 | 28.4% |
+| Weekday(s,S) | 187,386 | 98.4% | 2049 | 708 | 77.5% |
 | Weekday(s,Q) | 187,164 | 98.4% | 2065 | 701 | 77.4% |
+| DQN (no item features) | 186,326 | 99.1% | 2066 | 1562 | 48.2% |
+| DQN (+ item features) | 185,549 | 98.9% | 2424 | 1129 | 55.7% |
 | FixedOrder (3d) | 181,958 | 98.0% | 2089 | 1500 | 74.4% |
 | FixedOrder (7d) | 176,969 | 95.9% | 2345 | 650 | 78.7% |
 | Random | 152,822 | 99.5% | 5216 | 4161 | 5.2% |
 | NoOrder | −138,245 | 3.3% | 18 | 0 | 98.9% |
 
-The DQN had reached 185,605 (98.2% of `(s,Q)`) by episode 1250 in a run that was
-cut short; a longer run is in progress. So on 50 items the agent is close but has
-not yet beaten a heuristic that gets a hand-tuned rule for free on every item.
+The agent lands at **98.5% of `(s,Q)`** — close, but it does not beat a heuristic
+that gets a hand-tuned rule for free on every item. Its behaviour differs in a
+telling way: it places 1562 orders per episode against 927, and is out of stock
+on 48% of days against 30%, while matching the fill rate.
+
+### Where the remaining gap comes from
+
+`scripts/diagnose_items.py` decomposes the per-item reward for both policies. The
+gap is **not** a few broken items — the agent is behind on 43 of 50 items, with a
+median of −47.7 per item per 60 episodes, and the worst quarter carries only 57%
+of the total.
+
+The first hypothesis was that the observation carries no economics, so two items
+with the same normalised state but different margins are indistinguishable while
+`(s,Q)` is built from `mean_demand` and `lead_time` directly. **That hypothesis
+was tested and rejected**: `DQNConfig.item_features` feeds static product
+metadata (margin, shelf cost, stockout cost, storage) and the result got slightly
+*worse* (185,549 vs 186,326).
+
+So the gap is estimation precision plus the order-frequency habit, not missing
+item identity. Making the agent order in larger, less frequent batches is the
+concrete next step.
 
 ## Reproduce
 
