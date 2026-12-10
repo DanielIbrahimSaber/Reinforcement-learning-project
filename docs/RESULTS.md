@@ -86,6 +86,40 @@ Three fixes moved v1 → v3:
 
 Learning curve: [`figures/learning_curve.png`](../figures/learning_curve.png).
 
+## PPO (the comparison arm)
+
+Same environment, same 200 evaluation seeds:
+
+| Agent | Return | Fill rate | Orders/ep | Stockout days |
+|---|---:|---:|---:|---:|
+| DQN (seed 0) | 1636.2 | 99.8% | 16.3 | 0.6% |
+| ReorderPoint (s,Q) | 1624.3 | 99.9% | 18.4 | 0.3% |
+| **PPO (greedy)** | **1496.6** | 95.8% | 17.8 | 7.0% |
+| Random | 1212.6 | 99.9% | 83.8 | 0.2% |
+
+PPO is 8.5% behind DQN and behind every deterministic baseline, with a
+statistically significant gap (−139.9 [−146.3, −133.4] vs the best baseline).
+
+### Why PPO loses here
+
+Two things, both worth reporting rather than hiding:
+
+1. **Sample efficiency.** DQN draws 4000 × 90 = 360k transitions but replays each
+   one many times through the buffer. PPO used 300k fresh transitions and threw
+   them away after one pass. With action-value gaps of ~1 unit against
+   episode-level noise of ~40, that reuse is exactly what makes DQN work here.
+2. **A degenerate mode for most of training.** PPO's greedy action was "never
+   order" (−1028) from step 50k to 250k, while its *sampled* policy scored
+   1232 → 1467 — i.e. it had learned a state-independent mixture rather than a
+   policy. It only escaped at ~step 275k, when greedy jumped to 1485.
+
+Two entropy settings were tried: `ent_coef=0.003` collapsed the entropy from 2.70
+to 0.06 within 45k steps and froze at 1201; `ent_coef=0.05` kept it exploring but
+the mode stayed degenerate for 250k steps. The reported run uses 0.05.
+
+This is a result about the method on this problem, not a bug: the tests that would
+catch a broken GAE (KL at update 1, advantage sign, truncation bootstrap) all pass.
+
 ## What is implemented
 
 - Factored Q-network `Q(s,a) = Σ_i Q_i(s_i,a_i)`, exact for the greedy action,
@@ -97,12 +131,12 @@ Learning curve: [`figures/learning_curve.png`](../figures/learning_curve.png).
 
 ## Open
 
-1. **PPO** — never finished a full run. The first attempt collapsed to "never
-   order" (greedy return −1016) because of a GAE episode-boundary bug, fixed but
-   unverified. This is the one item from the proposal still missing.
-2. **Order frequency** — on 50 items the agent places 1562 small orders per
+1. **Order frequency** — on 50 items the agent places 1562 small orders per
    episode against the baseline's 927. Coarser `order_step` or a stronger fixed
    order cost in the reward would target this directly.
+2. **PPO sample budget** — 1.5M+ steps instead of 300k would be the fair test of
+   whether PPO can close the gap; the 1-item run suggests it needs roughly 5x
+   more data than DQN.
 3. **Real demand data** — `PRODUCTS` are placeholders from the notebook; they
    still need the mentor's sales ranges.
 
@@ -165,4 +199,8 @@ python scripts/train_dqn.py --item bread --episodes 4000 --lr 1e-3 --n-step 1 `
     --eval-every 250 --eval-episodes 50 --out runs/dqn_v3_bread_seed0
 python scripts/report_table.py --ckpt runs/dqn_v3_bread_seed0/dqn_best.pt --episodes 200
 python scripts/plot.py --run runs/dqn_v3_bread_seed0 --out figures
+
+# comparison arm
+python scripts/train_ppo.py --item bread --steps 300000 --lr 3e-4 --ent-coef 0.05 `
+    --eval-every 25000 --eval-episodes 30 --out runs/ppo_v4_bread_seed0
 ```
