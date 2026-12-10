@@ -32,6 +32,8 @@ def parse_args():
     p.add_argument("--no-double", action="store_true")
     p.add_argument("--eps-end", type=float, default=0.05)
     p.add_argument("--eps-decay-frac", type=float, default=0.6)
+    p.add_argument("--item-features", action="store_true",
+                   help="give the network static product metadata (margin, shelf cost, ...)")
     p.add_argument("--eval-every", type=int, default=50)
     p.add_argument("--eval-episodes", type=int, default=20)
     p.add_argument("--out", default=None, help="output directory (default runs/dqn_<item>_seed<seed>)")
@@ -56,6 +58,7 @@ def main():
         double=not args.no_double,
         eps_end=args.eps_end,
         eps_decay_frac=args.eps_decay_frac,
+        item_features=args.item_features,
         eval_every=args.eval_every,
         eval_episodes=args.eval_episodes,
     )

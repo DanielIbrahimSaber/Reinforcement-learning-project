@@ -15,6 +15,7 @@ from torch import nn
 from envs import ShopInventoryEnv, run_policy
 
 from .config import DQNConfig, make_env
+from .features import item_features
 from .io_utils import write_csv
 from .nets import FactoredQNet
 
@@ -114,8 +115,19 @@ class DQNAgent:
         self.n_actions = env.n_levels
         self.obs_dim = int(np.prod(env.observation_space.shape))
 
-        self.q = FactoredQNet(self.n_items, env.max_lead, self.n_actions, cfg.hidden).to(self.device)
-        self.target = FactoredQNet(self.n_items, env.max_lead, self.n_actions, cfg.hidden).to(self.device)
+        self.n_feats = item_features(env).shape[1] if cfg.item_features else 0
+        self.item_feats = (
+            torch.as_tensor(item_features(env), dtype=torch.float32, device=self.device)
+            if cfg.item_features
+            else None
+        )
+
+        self.q = FactoredQNet(
+            self.n_items, env.max_lead, self.n_actions, cfg.hidden, n_feats=self.n_feats
+        ).to(self.device)
+        self.target = FactoredQNet(
+            self.n_items, env.max_lead, self.n_actions, cfg.hidden, n_feats=self.n_feats
+        ).to(self.device)
         self.target.load_state_dict(self.q.state_dict())
         self.target.eval()
 
@@ -129,7 +141,7 @@ class DQNAgent:
     def q_values(self, obs: np.ndarray) -> np.ndarray:
         """(n_items, n_actions) Q-values for one observation."""
         x = torch.as_tensor(obs, dtype=torch.float32, device=self.device).unsqueeze(0)
-        return self.q(x)[0].cpu().numpy()
+        return self.q(x, self.item_feats)[0].cpu().numpy()
 
     def greedy(self, obs: np.ndarray) -> np.ndarray:
         return self.q_values(obs).argmax(axis=1).astype(np.int64)
@@ -149,19 +161,19 @@ class DQNAgent:
         dones = torch.as_tensor(dones, device=self.device)
 
         # Q(s, a) = sum_i Q_i(s_i, a_i) -> gather the chosen level per item
-        q_all = self.q(obs)                                     # (B, n, A)
+        q_all = self.q(obs, self.item_feats)                    # (B, n, A)
         q_sa = q_all.gather(2, actions.unsqueeze(-1)).squeeze(-1).sum(dim=1)
 
         with torch.no_grad():
             # max over the product space factorises into per-item maxima
             if self.cfg.double:
                 # Double DQN: online net picks the level, target net scores it
-                next_actions = self.q(next_obs).argmax(dim=2, keepdim=True)
+                next_actions = self.q(next_obs, self.item_feats).argmax(dim=2, keepdim=True)
                 q_next = (
-                    self.target(next_obs).gather(2, next_actions).squeeze(-1).sum(dim=1)
+                    self.target(next_obs, self.item_feats).gather(2, next_actions).squeeze(-1).sum(dim=1)
                 )
             else:
-                q_next = self.target(next_obs).max(dim=2).values.sum(dim=1)
+                q_next = self.target(next_obs, self.item_feats).max(dim=2).values.sum(dim=1)
             target = rewards + self.cfg.gamma * (1.0 - dones) * q_next
 
         loss = self.loss_fn(q_sa, target)

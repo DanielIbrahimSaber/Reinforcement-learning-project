@@ -17,13 +17,14 @@ from torch import nn
 
 
 class FactoredQNet(nn.Module):
-    def __init__(self, n_items: int, max_lead: int, n_actions: int, hidden: int = 128):
+    def __init__(self, n_items: int, max_lead: int, n_actions: int, hidden: int = 128, n_feats: int = 0):
         super().__init__()
         self.n_items = n_items
         self.max_lead = max_lead
         self.n_actions = n_actions
+        self.n_feats = n_feats
 
-        per_item_in = 1 + max_lead + 2  # stock + pipeline + (sin, cos) weekday
+        per_item_in = 1 + max_lead + 2 + n_feats  # stock + pipeline + weekday + static features
         self.trunk = nn.Sequential(
             nn.Linear(per_item_in, hidden),
             nn.ReLU(),
@@ -32,14 +33,18 @@ class FactoredQNet(nn.Module):
         )
         self.head = nn.Linear(hidden, n_actions)
 
-    def forward(self, obs: torch.Tensor) -> torch.Tensor:
-        """(B, obs_dim) -> (B, n_items, n_actions)"""
+    def forward(self, obs: torch.Tensor, feats: torch.Tensor = None) -> torch.Tensor:
+        """obs (B, obs_dim), feats (n_items, n_feats) -> (B, n_items, n_actions)"""
         b = obs.shape[0]
         n, ml = self.n_items, self.max_lead
         stock = obs[:, :n].unsqueeze(-1)                    # (B, n, 1)
         pipeline = obs[:, n : n + n * ml].reshape(b, n, ml)  # (B, n, ml)
         weekday = obs[:, -2:].unsqueeze(1).expand(b, n, 2)   # (B, n, 2)
         x = torch.cat([stock, pipeline, weekday], dim=-1)    # (B, n, 1+ml+2)
+        if self.n_feats:
+            if feats is None:
+                raise ValueError("this network was built with item features; pass them to forward()")
+            x = torch.cat([x, feats.unsqueeze(0).expand(b, n, -1)], dim=-1)
         return self.head(self.trunk(x))
 
 

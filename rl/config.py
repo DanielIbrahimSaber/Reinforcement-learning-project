@@ -40,6 +40,7 @@ class DQNConfig:
     warmup_steps: int = 1_000  # uniform-random steps before learning starts
     double: bool = True  # Double DQN target
     n_step: int = 3  # n-step returns (lead time is up to 4 days)
+    item_features: bool = False  # pass static product metadata to the network
 
     # --- exploration -------------------------------------------------------
     eps_start: float = 1.0

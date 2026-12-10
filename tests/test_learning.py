@@ -114,6 +114,35 @@ def test_nstep_terminal_flag():
     assert rec.items[-1][4] is True, "terminal flag must reach the replay buffer"
 
 
+def test_item_features_change_the_policy():
+    """Two items with the same state but different economics must be distinguishable."""
+    from rl.features import item_features
+
+    base = make_env(DQNConfig(item=None, n_items=2))
+    feats = item_features(base)
+    assert feats.shape == (2, 6)
+    assert np.isfinite(feats).all()
+
+    # same normalised state for both items, different economics
+    env = make_env(DQNConfig(item=None, n_items=2))
+    e = env.unwrapped
+    e.price[1] = e.price[1] * 3.0  # much fatter margin on item 1
+    agent = DQNAgent(env, DQNConfig(item=None, n_items=2, item_features=True))
+    obs = np.zeros(env.observation_space.shape, dtype=np.float32)
+    obs[-1] = 1.0
+    q = agent.q_values(obs)
+    assert q.shape == (2, env.n_levels)
+    assert not np.allclose(q[0], q[1]), "item features must let the two heads differ"
+
+
+def test_no_features_keeps_the_original_shape():
+    env = make_env(DQNConfig(item="bread"))
+    agent = DQNAgent(env, DQNConfig(item="bread"))
+    assert agent.n_feats == 0 and agent.item_feats is None
+    obs, _ = env.reset(seed=0)
+    assert agent.q_values(obs).shape == (1, env.n_levels)
+
+
 def test_ppo_update_is_stable():
     cfg = PPOConfig(item="bread")
     env = make_env(cfg)
