@@ -241,6 +241,22 @@ def train(
     )
     best_eval, best_state = float("-inf"), None
 
+    def payload(state):
+        return {
+            "model": state,
+            "config": asdict(cfg),
+            "reward_scale": scale,
+            "env": {
+                "n_items": env.n,
+                "max_lead": env.max_lead,
+                "n_levels": env.n_levels,
+                "names": env.names,
+            },
+        }
+
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+
     history: Dict[str, list] = {k: [] for k in ("episode", "return", "eps", "loss", "eval_return", "eval_fill")}
     obs, _ = env.reset(seed=cfg.seed)
     ep_return = 0.0
@@ -280,6 +296,9 @@ def train(
                 if ev_ret > best_eval:
                     best_eval = ev_ret
                     best_state = {k: v.detach().clone() for k, v in agent.q.state_dict().items()}
+                    if out_dir is not None:
+                        # write immediately: long runs can be killed before the end
+                        torch.save(payload(best_state), out_dir / "dqn_best.pt")
                 lr_now = agent.opt.param_groups[0]["lr"]
                 log(
                     f"ep {ep_idx:5d}/{cfg.total_episodes} | eps {eps:.2f} | lr {lr_now:.1e} | "
@@ -290,21 +309,7 @@ def train(
 
     if out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)
-
-        def payload(state):
-            return {
-                "model": state,
-                "config": asdict(cfg),
-                "reward_scale": scale,
-                "env": {
-                    "n_items": env.n,
-                    "max_lead": env.max_lead,
-                    "n_levels": env.n_levels,
-                    "names": env.names,
-                },
-            }
-
-        # model first: OneDrive occasionally locks CSVs, and the weights matter more
+        # model first: the weights matter more than the logs
         torch.save(payload(agent.q.state_dict()), out_dir / "dqn.pt")
         if best_state is not None:
             torch.save(payload(best_state), out_dir / "dqn_best.pt")

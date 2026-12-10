@@ -85,6 +85,8 @@ def load(path: Path):
 
 
 def plot_comparison(run_dirs, out: Path, episodes=200):
+    from scripts.compare import STRONG_BASELINES
+
     env = None
     policies = []
     for d in run_dirs:
@@ -95,25 +97,37 @@ def plot_comparison(run_dirs, out: Path, episodes=200):
         if ckpt is None:
             raise FileNotFoundError(f"no checkpoint in {d}")
         env, ag, name = load(ckpt)
-        policies.append(AgentPolicy(env, ag, name=name))
+        # one bar per seed: the label must be unique or the dict key collides
+        label = f"{name} ({d.name.replace('dqn_v3_bread_', '')})"
+        policies.append(AgentPolicy(env, ag, name=label))
 
-    policies = default_policies(env) + policies
+    policies = default_policies(env) + [cls(env, **kw) for cls, kw in STRONG_BASELINES] + policies
     results = evaluate(env, policies, episodes=episodes, seed=42, verbose=False)
+    # NoOrder is a lower bound (-1000) and squashes the interesting region
+    no_order = results.pop("NoOrder", None)
     order = sorted(results, key=lambda k: results[k]["ret"].mean())
 
-    fig, ax = plt.subplots(figsize=(9, 4.5))
+    fig, ax = plt.subplots(figsize=(9, 5))
     means = [results[k]["ret"].mean() for k in order]
     errs = [results[k]["ret"].std() / np.sqrt(episodes) for k in order]
-    colors = ["tab:red" if k in ("DQN", "PPO") else "tab:gray" for k in order]
+    colors = ["tab:red" if k.startswith("DQN") or k.startswith("PPO") else "tab:gray" for k in order]
     ax.barh(order, means, xerr=errs, color=colors, capsize=3)
     for i, v in enumerate(means):
         ax.text(v, i, f" {v:,.0f}", va="center", fontsize=8)
     ax.set_xlabel("return per 90-day episode (mean ± SE)")
     ax.set_title("Policy comparison")
     ax.grid(axis="x", alpha=0.3)
+    if no_order is not None:
+        ax.text(
+            0.99, 0.02,
+            f"off-scale: NoOrder {no_order['ret'].mean():,.0f}",
+            transform=ax.transAxes, ha="right", va="bottom", fontsize=8, color="tab:gray",
+        )
     fig.tight_layout()
     fig.savefig(out, dpi=130)
     print(f"wrote {out}")
+    for k in reversed(order):
+        print(f"  {k:<34}{results[k]['ret'].mean():9.1f}  fill {results[k]['fill'].mean():.1%}")
 
 
 def main():

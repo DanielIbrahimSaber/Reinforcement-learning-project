@@ -115,6 +115,22 @@ For the classical side, `(s,Q)` has to be tuned per item — with 50 items that 
 every item. That is the regime where RL should actually pay off, rather than the
 1-item case where a hand-tuned rule already sits near the optimum.
 
+50 random items (`item_seed=0`), 100 episodes, seed 42:
+
+| Policy | Return | Fill rate | Avg stock | Orders/ep | Stockout days |
+|---|---:|---:|---:|---:|---:|
+| ReorderPoint (s,Q) | **189,109** | 99.3% | 2134 | 927 | 29.6% |
+| OrderUpTo (s,S) | 188,621 | 99.4% | 2247 | 835 | 28.4% |
+| Weekday(s,Q) | 187,164 | 98.4% | 2065 | 701 | 77.4% |
+| FixedOrder (3d) | 181,958 | 98.0% | 2089 | 1500 | 74.4% |
+| FixedOrder (7d) | 176,969 | 95.9% | 2345 | 650 | 78.7% |
+| Random | 152,822 | 99.5% | 5216 | 4161 | 5.2% |
+| NoOrder | −138,245 | 3.3% | 18 | 0 | 98.9% |
+
+The DQN had reached 185,605 (98.2% of `(s,Q)`) by episode 1250 in a run that was
+cut short; a longer run is in progress. So on 50 items the agent is close but has
+not yet beaten a heuristic that gets a hand-tuned rule for free on every item.
+
 ## Reproduce
 
 ```powershell
