@@ -1,0 +1,25 @@
+scenario,policy,return,fill_pct
+Base case,Fixed 7d,1604.4,99.4
+Base case,"(s,Q)",1624.3,99.9
+Base case,"Weekday(s,S)",1636.4,99.6
+Variance high (k=10),Fixed 7d,1571.0,98.3
+Variance high (k=10),"(s,Q)",1613.6,99.4
+Variance high (k=10),"Weekday(s,S)",1608.2,98.5
+Variance very high (k=4),Fixed 7d,1531.4,97.0
+Variance very high (k=4),"(s,Q)",1586.1,98.4
+Variance very high (k=4),"Weekday(s,S)",1551.2,96.5
+Demand -25%,Fixed 7d,1085.1,100.0
+Demand -25%,"(s,Q)",1174.1,100.0
+Demand -25%,"Weekday(s,S)",1194.3,100.0
+Demand +25%,Fixed 7d,1471.4,82.0
+Demand +25%,"(s,Q)",2034.6,98.8
+Demand +25%,"Weekday(s,S)",1934.6,95.3
+Lead time 1 day,Fixed 7d,1595.3,99.8
+Lead time 1 day,"(s,Q)",1626.8,100.0
+Lead time 1 day,"Weekday(s,S)",1640.5,99.6
+Lead time 3 days,Fixed 7d,1596.1,98.6
+Lead time 3 days,"(s,Q)",1614.7,99.6
+Lead time 3 days,"Weekday(s,S)",1624.9,99.2
+Lead time 4 days,Fixed 7d,1574.4,97.6
+Lead time 4 days,"(s,Q)",1592.3,98.8
+Lead time 4 days,"Weekday(s,S)",1601.0,98.3
