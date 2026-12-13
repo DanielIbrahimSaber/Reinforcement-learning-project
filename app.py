@@ -1,15 +1,18 @@
-"""Bread reorder dashboard.   Run from the repo root:  streamlit run app.py"""
+"""Vendor reorder advisor.   Run from the repo root:  streamlit run app.py"""
+from dataclasses import replace
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import streamlit as st
 
-from envs.extra_baselines import WeekdayOrderUpToPolicy
-from scripts.sensitivity import BREAD, ScenarioEnv
+import advisor
+from advisor import Product
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]  # env index 0..6
 CKPT = "runs/dqn_v3_bread_seed0/dqn_best.pt"
+
+st.set_page_config(page_title="Reorder advisor", page_icon="📦")
+st.title("📦 Reorder advisor")
 
 
 @st.cache_resource
@@ -18,58 +21,95 @@ def load_dqn(path):
     return load_agent(path)[1]
 
 
-st.set_page_config(page_title="Bread reorder advisor", page_icon="🍞")
-st.title("🍞 Bread reorder advisor")
-
-env = ScenarioEnv()
-rule = WeekdayOrderUpToPolicy(env, safety_days=1.0, order_days=6.0)
-
 agent = None
-path = st.sidebar.text_input("DQN checkpoint", CKPT)
+path = st.sidebar.text_input("DQN checkpoint (optional)", CKPT)
 if Path(path).exists():
     try:
         agent = load_dqn(path)
     except Exception as exc:
         st.sidebar.error(f"Could not load the model: {exc}")
-engine = "DQN agent" if agent else "Weekday (s,S) rule"
-if not agent:
-    st.warning("No trained model loaded: recommendations come from the Weekday (s,S) rule, not from RL.")
+st.sidebar.caption("Prices and costs are in your own currency units.")
+
+products = advisor.load()
 
 
-def recommend(stock, pending, weekday):
-    """Units to order this morning; `pending` is yesterday's order, arriving tonight."""
-    if agent:
-        angle = 2 * np.pi * weekday / 7
-        obs = np.array([stock / BREAD.capacity, pending / BREAD.capacity, 0.0,
-                        np.sin(angle), np.cos(angle)], dtype=np.float32)
-        level = agent.greedy(obs)[0]
+def product_form(key, p):
+    """Form fields prefilled from `p`. Returns (submitted, Product)."""
+    c1, c2 = st.columns(2)
+    name = c1.text_input("Product name", p.name, key=f"{key}name")
+    demand = c2.number_input("Average units sold per day", 0.1, 100000.0, float(p.mean_demand), key=f"{key}dem")
+    cap = c1.number_input("Capacity (max units you can store)", 1, 1000000, int(p.capacity), key=f"{key}cap")
+    lead = c2.number_input("Lead time (days until delivery)", 1, 14, int(p.lead_time), key=f"{key}lead")
+    cost = c1.number_input("Unit cost (what you pay)", 0.0, 1e6, float(p.unit_cost), 0.1, key=f"{key}cost")
+    price = c2.number_input("Selling price", 0.0, 1e6, float(p.price), 0.1, key=f"{key}price")
+    hold = c1.number_input("Holding cost per unit per day (0 = automatic)", 0.0, 1e6, float(p.holding_cost), 0.01, key=f"{key}hold")
+    pen = c2.number_input("Cost of each lost sale (0 = automatic)", 0.0, 1e6, float(p.stockout_penalty), 0.1, key=f"{key}pen")
+    ok = st.form_submit_button("Save product", type="primary")
+    return ok, replace(p, name=name.strip(), mean_demand=demand, capacity=cap, lead_time=lead,
+                       unit_cost=cost, price=price, holding_cost=hold, stockout_penalty=pen)
+
+
+tab_adv, tab_prod = st.tabs(["Advisor", "My products"])
+
+with tab_prod:
+    if products:
+        st.dataframe(pd.DataFrame([vars(p) for p in products])[
+            ["name", "mean_demand", "capacity", "lead_time", "unit_cost", "price"]], hide_index=True)
     else:
-        info = {"weekday": weekday, "inventory_position": np.array([stock + pending])}
-        level = rule.act(None, info)[0]
-    room = max(BREAD.capacity - stock - pending, 0)
-    return int(min(level * env.order_step[0], room))
+        st.info("No products yet. Add your first one below.")
 
+    with st.expander("Add a product", expanded=not products):
+        with st.form("add"):
+            ok, new = product_form("add_", Product("", 10.0, 100, 2, 0.0, 0.0))
+        if ok:
+            errs = advisor.validate(new, products)
+            if errs:
+                st.error("\n".join(errs))
+            else:
+                advisor.save(products + [new])
+                st.rerun()
 
-c1, c2, c3 = st.columns(3)
-stock = c1.number_input("Stock on shelf now", 0, BREAD.capacity, 40)
-pending = c2.number_input("Arriving tonight", 0, BREAD.capacity - stock, 0)
-weekday = DAYS.index(c3.selectbox("Today", DAYS))
+    if products:
+        st.subheader("Edit or delete")
+        sel = st.selectbox("Product", [p.name for p in products])
+        cur = next(p for p in products if p.name == sel)
+        with st.form(f"edit_{sel}"):
+            ok, upd = product_form(f"e_{sel}_", cur)
+        if ok:
+            errs = advisor.validate(upd, [p for p in products if p.name != sel])
+            if errs:
+                st.error("\n".join(errs))
+            else:
+                advisor.save([upd if p.name == sel else p for p in products])
+                st.rerun()
+        sure = st.checkbox(f"Yes, delete {sel}", key=f"sure_{sel}")
+        if st.button("Delete product", disabled=not sure):
+            advisor.save([p for p in products if p.name != sel])
+            st.rerun()
 
-st.metric(f"Recommended order ({engine})", f"{recommend(stock, pending, weekday)} units")
-st.caption("Lead time 2 days: an order placed today arrives at the end of tomorrow.")
+with tab_adv:
+    if not products:
+        st.info("Add a product in the 'My products' tab first.")
+        st.stop()
+    p = next(x for x in products if x.name == st.selectbox("Product", [x.name for x in products], key="adv_sel"))
+    use_dqn = agent is not None and advisor.is_trained_item(p)
+    if not use_dqn:
+        st.warning("Recommendations come from the Weekday (s,S) rule, not from RL. "
+                   "The DQN is trained only for the bread setup in the proposal.")
+    c1, c2, c3 = st.columns(3)
+    stock = c1.number_input("Stock on shelf now", 0, p.capacity, min(p.stock, p.capacity), key=f"st_{p.name}")
+    pending = c2.number_input("Arriving tonight", 0, p.capacity - stock, min(p.on_order, p.capacity - stock), key=f"po_{p.name}")
+    weekday = DAYS.index(c3.selectbox("Today", DAYS))
+    ag = agent if use_dqn else None
+    st.metric(f"Recommended order ({'DQN agent' if use_dqn else 'Weekday (s,S) rule'})",
+              f"{advisor.recommend(p, weekday, stock, pending, ag)} units")
+    st.caption(f"Lead time {p.lead_time} day(s): an order placed today arrives at the end of day {p.lead_time}.")
+    if st.button("Save today's count"):
+        advisor.save([replace(x, stock=stock, on_order=pending) if x.name == p.name else x for x in products])
+        st.success("Saved.")
 
-st.subheader("Next 14 days (one simulated demand scenario)")
-seed = st.number_input("Scenario number", 0, 9999, 0)
-rng = np.random.default_rng(seed)
-s, p, rows = stock, pending, []
-for day in range(14):
-    wd = (weekday + day) % 7
-    order = recommend(s, p, wd)
-    demand = int(rng.poisson(BREAD.mean_demand * env._weekly[wd]))
-    sold = min(s, demand)
-    rows.append({"day": day + 1, "weekday": DAYS[wd], "stock": s, "order": order,
-                 "demand": demand, "lost": demand - sold})
-    s, p = s - sold + p, order
-df = pd.DataFrame(rows)
-st.line_chart(df.set_index("day")[["stock", "demand", "order"]])
-st.dataframe(df, hide_index=True)
+    st.subheader("Next 14 days (one simulated demand scenario)")
+    seed = st.number_input("Scenario number", 0, 9999, 0)
+    df = pd.DataFrame(advisor.outlook(p, weekday, stock, pending, seed, ag))
+    st.line_chart(df.set_index("day")[["stock", "demand", "order"]])
+    st.dataframe(df, hide_index=True)
